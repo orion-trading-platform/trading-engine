@@ -1,6 +1,5 @@
 import logging
 
-from clients import MarketDataUnavailableError
 from models import Fill, OrderSide, OrderStatus, OrderType
 
 logger = logging.getLogger(__name__)
@@ -97,7 +96,7 @@ class TradingEngine:
         """Attempt one fill cycle for an order."""
         try:
             quote = self.market_data.get_quote(order.ticker)
-        except MarketDataUnavailableError as exc:
+        except LookupError as exc:
             logger.error("Market data unavailable for %s: %s", order.ticker, exc)
             return make_report(order, [], order.get_remaining_qty(), order.status)
 
