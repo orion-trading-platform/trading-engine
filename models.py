@@ -79,10 +79,12 @@ class Order:
         filled_qty=None,
         avg_fill_price=None,
         created_us=None,
+        acc_id=None,  # TODO: pending DB team — include acc_id in POST /orders and GET /orders/active
     ):
 
         self.ticker = ticker
         self.u_id = u_id
+        self.acc_id = acc_id
         self.side = side
         self.order_type = order_type
         self.qty = qty

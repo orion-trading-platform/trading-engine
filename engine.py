@@ -125,7 +125,7 @@ class TradingEngine:
 
         return make_report(order, [fill], residual, new_status)
 
-    def _apply_fill(self, order, fill, new_status):
+    def _apply_fill(self, order, fill, _new_status):
         """Apply fill, update VWAP, and transition status in store."""
         prev_filled = order.filled_qty
 
@@ -136,7 +136,37 @@ class TradingEngine:
         order.filled_qty += fill.fill_qty
         order.avg_fill_price = total_value / order.filled_qty
 
-        self.order_store.update_order_status(order, new_status)
+        # TODO: pending DB team — order status update endpoint not yet available
+        # self.order_store.update_order_status(order, new_status)
+
+        if order.acc_id is not None:
+            fill_value = fill.fill_price * fill.fill_qty
+
+            # Update portfolio holdings
+            self.order_store.update_holdings(
+                acc_id=order.acc_id,
+                ticker=order.ticker,
+                quantity=order.filled_qty if order.side == OrderSide.BUY else -order.filled_qty,
+                cost_basis=order.avg_fill_price,
+            )
+
+            # Adjust cash balance (negative for buys, positive for sells)
+            balance_delta = -fill_value if order.side == OrderSide.BUY else fill_value
+            # TODO: update_balance requires the current version from GET /accounts/{acc_id}/balance
+            # self.order_store.update_balance(order.acc_id, balance_delta, version=???)
+
+            # Record transaction in ledger
+            self.order_store.post_transaction(
+                account_id=order.acc_id,
+                type="TRADE",
+                amount=fill_value,
+                transaction_id=fill.order_row_key,
+            )
+        else:
+            logger.warning(
+                "Order %s has no acc_id — skipping holdings, balance, and transaction updates.",
+                order.get_row_key(),
+            )
 
     def _validate(self, order):
         """Return rejection reason string, or None when valid."""

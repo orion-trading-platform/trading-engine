@@ -111,6 +111,39 @@ class OrderStoreClient:
         # Needs: PATCH /orders/{row_key}/status  or  DELETE + POST to change key
         raise NotImplementedError("Pending DB team: order status update endpoint needed.")
 
+    def update_holdings(self, acc_id, ticker, quantity, cost_basis):
+        #Update a user's portfolio holding after a fill. Calls PUT /holdings/{acc_id}.
+        payload = {
+            "ticker": ticker,
+            "quantity": quantity,
+            "cost_basis": cost_basis,
+        }
+        resp = requests.put(f"{self.base_url}/holdings/{acc_id}", json=payload)
+        resp.raise_for_status()
+
+    def update_balance(self, account_id, amount, version):
+        """Adjust a user's cash balance after a fill. Calls PATCH /accounts/{account_id}/balance.
+        Pass a negative amount to deduct (buy) or positive to add (sell).
+        version is required for optimistic locking — read the current balance first to get it.
+        """
+        payload = {
+            "amount": amount,
+            "version": version,
+        }
+        resp = requests.patch(f"{self.base_url}/accounts/{account_id}/balance", json=payload)
+        resp.raise_for_status()
+
+    def post_transaction(self, account_id, type, amount, transaction_id):
+        """Record a trade in the ledger after a fill. Calls POST /transactions."""
+        payload = {
+            "account_id": account_id,
+            "type": type,
+            "amount": amount,
+            "transaction_id": transaction_id,
+        }
+        resp = requests.post(f"{self.base_url}/transactions", json=payload)
+        resp.raise_for_status()
+
 
 class InMemoryOrderStoreClient:
     # Local testing
