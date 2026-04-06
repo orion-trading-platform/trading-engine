@@ -125,7 +125,7 @@ class TradingEngine:
 
         return make_report(order, [fill], residual, new_status)
 
-    def _apply_fill(self, order, fill, _new_status):
+    def _apply_fill(self, order, fill, new_status):
         """Apply fill, update VWAP, and transition status in store."""
         prev_filled = order.filled_qty
 
@@ -136,8 +136,7 @@ class TradingEngine:
         order.filled_qty += fill.fill_qty
         order.avg_fill_price = total_value / order.filled_qty
 
-        # TODO: pending DB team — order status update endpoint not yet available
-        # self.order_store.update_order_status(order, new_status)
+        self.order_store.update_order_status(order, new_status)
 
         if order.acc_id is not None:
             fill_value = fill.fill_price * fill.fill_qty
@@ -150,10 +149,13 @@ class TradingEngine:
                 cost_basis=order.avg_fill_price,
             )
 
-            # Adjust cash balance (negative for buys, positive for sells)
+            # Fetch current balance version then adjust cash (negative for buys, positive for sells)
             balance_delta = -fill_value if order.side == OrderSide.BUY else fill_value
-            # TODO: update_balance requires the current version from GET /accounts/{acc_id}/balance
-            # self.order_store.update_balance(order.acc_id, balance_delta, version=???)
+            try:
+                balance_data = self.order_store.get_balance(order.acc_id)
+                self.order_store.update_balance(order.acc_id, balance_delta, balance_data["version"])
+            except Exception as exc:
+                logger.error("Balance update failed for account %s: %s", order.acc_id, exc)
 
             # Record transaction in ledger
             self.order_store.post_transaction(

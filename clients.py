@@ -7,7 +7,7 @@ import os
 
 import requests
 
-from models import Order, OrderStatus, OrderType, Quote
+from models import Order, OrderStatus, Quote
 
 
 DB_API_URL = os.environ.get("DB_API_URL", "http://127.0.0.1:8000")
@@ -60,7 +60,9 @@ class OrderStoreClient:
         payload = {
             "ticker": order.ticker,
             "user_id": order.u_id,
+            "account_id": order.acc_id or "",
             "side": order.side,
+            "order_type": order.order_type,
             "quantity": order.qty,
             "limit_price": order.limit_price or 0.0,
         }
@@ -76,11 +78,8 @@ class OrderStoreClient:
         raise NotImplementedError("Pending DB team: order delete endpoint needed.")
 
     def scan_orders(self, ticker, status=None):
-        """
-        Return orders for *ticker*, optionally filtered by status.
-
-        NOTE: The DB API currently only exposes PENDING orders via /orders/active.
-        PARTIALLY_FILLED orders are not yet returned — pending DB team update.
+        """Return orders for *ticker*, optionally filtered by status.
+        Returns both PENDING and PARTIALLY_FILLED orders from /orders/active.
         """
         params = {"ticker": ticker, "limit": 1000}
         resp = requests.get(f"{self.base_url}/orders/active", params=params)
@@ -95,10 +94,12 @@ class OrderStoreClient:
             order = Order(
                 ticker=o["ticker"],
                 u_id=o["user_id"],
+                acc_id=o.get("account_id"),
                 side=o["side"],
-                order_type=OrderType.LIMIT if lp else OrderType.MARKET,
+                order_type=o["order_type"],
                 qty=o["quantity"],
                 limit_price=lp,
+                filled_qty=o.get("filled_qty", 0.0),
                 status=o["status"],
                 created_us=o["timestamp"],
             )
@@ -107,9 +108,16 @@ class OrderStoreClient:
         return orders
 
     def update_order_status(self, order, new_status):
-        # TODO: pending DB team — no status-update endpoint exists yet
-        # Needs: PATCH /orders/{row_key}/status  or  DELETE + POST to change key
-        raise NotImplementedError("Pending DB team: order status update endpoint needed.")
+        """Transition order status via PATCH /orders/{ticker}/{timestamp}/status."""
+        payload = {
+            "new_status": new_status,
+            "filled_qty": order.filled_qty,
+        }
+        resp = requests.patch(
+            f"{self.base_url}/orders/{order.ticker}/{order.created_us}/status",
+            json=payload,
+        )
+        resp.raise_for_status()
 
     def update_holdings(self, acc_id, ticker, quantity, cost_basis):
         #Update a user's portfolio holding after a fill. Calls PUT /holdings/{acc_id}.
@@ -120,6 +128,12 @@ class OrderStoreClient:
         }
         resp = requests.put(f"{self.base_url}/holdings/{acc_id}", json=payload)
         resp.raise_for_status()
+
+    def get_balance(self, account_id):
+        """Fetch current balance and version for an account. Calls GET /accounts/{account_id}/balance."""
+        resp = requests.get(f"{self.base_url}/accounts/{account_id}/balance")
+        resp.raise_for_status()
+        return resp.json()  # returns {account_id, balance, currency, version}
 
     def update_balance(self, account_id, amount, version):
         """Adjust a user's cash balance after a fill. Calls PATCH /accounts/{account_id}/balance.
