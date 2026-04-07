@@ -12,28 +12,45 @@ from models import Order, OrderStatus, Quote
 
 DB_API_URL = os.environ.get("DB_API_URL", "http://127.0.0.1:8000")
 MARKET_DATA_URL = os.environ.get("MARKET_DATA_URL", "http://127.0.0.1:8001")
+HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "5"))
+
+
+def _first_present(data, *keys, default=None):
+    for key in keys:
+        if key in data and data[key] is not None:
+            return data[key]
+    return default
 
 
 class MarketDataClient:
     """HTTP client wrapping the Market Data team's API."""
 
-    def __init__(self, base_url=MARKET_DATA_URL):
-        self.base_url = base_url
+    def __init__(self, base_url=MARKET_DATA_URL, timeout=HTTP_TIMEOUT):
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
 
     def get_quote(self, ticker):
         """Fetch the latest bid/ask quote for *ticker* and return a Quote object."""
-        resp = requests.get(f"{self.base_url}/api/stocks/{ticker}/quote")
+        resp = requests.get(
+            f"{self.base_url}/api/stocks/{ticker}/quote",
+            timeout=self.timeout,
+        )
         if resp.status_code == 404:
             raise LookupError(f"No quote available for '{ticker}'")
         resp.raise_for_status()
         data = resp.json()
+        quote_data = data.get("quote", data)
+        bid_price = float(_first_present(quote_data, "bid_price", "bidPrice", "bp"))
+        ask_price = float(_first_present(quote_data, "ask_price", "askPrice", "ap"))
+        bid_size = int(float(_first_present(quote_data, "bid_size", "bidSize", "bs", default=0)))
+        ask_size = int(float(_first_present(quote_data, "ask_size", "askSize", "as", default=0)))
         return Quote(
-            ticker=ticker,
-            bid_price=data["bid_price"],
-            bid_size=int(data["bid_size"]),
-            ask_price=data["ask_price"],
-            ask_size=int(data["ask_size"]),
-            last_price=(data["bid_price"] + data["ask_price"]) / 2,
+            ticker=(data.get("symbol") or ticker).upper(),
+            bid_price=bid_price,
+            bid_size=bid_size,
+            ask_price=ask_price,
+            ask_size=ask_size,
+            last_price=(bid_price + ask_price) / 2,
         )
 
 
@@ -46,14 +63,15 @@ class StubMarketDataClient:
 
     def get_quote(self, ticker):
         if ticker not in self._quotes:
-            raise Exception(f"No quote exists for '{ticker}'")
+            raise LookupError(f"No quote exists for '{ticker}'")
         return self._quotes[ticker]
 
 class OrderStoreClient:
     """HTTP client wrapping the DB team's order-store API."""
 
-    def __init__(self, base_url=DB_API_URL):
-        self.base_url = base_url
+    def __init__(self, base_url=DB_API_URL, timeout=HTTP_TIMEOUT):
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
 
     def put_order(self, order):
         """Write a new order to the DB. Called when the engine receives a fresh order."""
@@ -66,8 +84,17 @@ class OrderStoreClient:
             "quantity": order.qty,
             "limit_price": order.limit_price or 0.0,
         }
-        resp = requests.post(f"{self.base_url}/orders", json=payload)
+        resp = requests.post(
+            f"{self.base_url}/orders",
+            json=payload,
+            timeout=self.timeout,
+        )
         resp.raise_for_status()
+        data = resp.json()
+        order.created_us = data["timestamp"]
+        order.status = data["status"]
+        order.filled_qty = data.get("filled_qty", order.filled_qty)
+        return data
 
     def get_order(self, ticker, status, created_us):
         # TODO: pending DB team — no single-order fetch endpoint exists yet
@@ -77,12 +104,18 @@ class OrderStoreClient:
         # TODO: pending DB team — no order delete endpoint exists yet
         raise NotImplementedError("Pending DB team: order delete endpoint needed.")
 
-    def scan_orders(self, ticker, status=None):
+    def scan_orders(self, ticker=None, status=None):
         """Return orders for *ticker*, optionally filtered by status.
         Returns both PENDING and PARTIALLY_FILLED orders from /orders/active.
         """
-        params = {"ticker": ticker, "limit": 1000}
-        resp = requests.get(f"{self.base_url}/orders/active", params=params)
+        params = {"limit": 1000}
+        if ticker:
+            params["ticker"] = ticker
+        resp = requests.get(
+            f"{self.base_url}/orders/active",
+            params=params,
+            timeout=self.timeout,
+        )
         resp.raise_for_status()
         raw_orders = resp.json()["orders"]
 
@@ -116,8 +149,13 @@ class OrderStoreClient:
         resp = requests.patch(
             f"{self.base_url}/orders/{order.ticker}/{order.created_us}/status",
             json=payload,
+            timeout=self.timeout,
         )
         resp.raise_for_status()
+        data = resp.json()
+        order.status = data["status"]
+        order.filled_qty = data["filled_qty"]
+        return data
 
     def update_holdings(self, acc_id, ticker, quantity, cost_basis):
         #Update a user's portfolio holding after a fill. Calls PUT /holdings/{acc_id}.
@@ -126,12 +164,28 @@ class OrderStoreClient:
             "quantity": quantity,
             "cost_basis": cost_basis,
         }
-        resp = requests.put(f"{self.base_url}/holdings/{acc_id}", json=payload)
+        resp = requests.put(
+            f"{self.base_url}/holdings/{acc_id}",
+            json=payload,
+            timeout=self.timeout,
+        )
         resp.raise_for_status()
+        return resp.json()
+
+    def get_holding(self, acc_id, ticker):
+        resp = requests.get(
+            f"{self.base_url}/holdings/{acc_id}/{ticker}",
+            timeout=self.timeout,
+        )
+        resp.raise_for_status()
+        return resp.json()
 
     def get_balance(self, account_id):
         """Fetch current balance and version for an account. Calls GET /accounts/{account_id}/balance."""
-        resp = requests.get(f"{self.base_url}/accounts/{account_id}/balance")
+        resp = requests.get(
+            f"{self.base_url}/accounts/{account_id}/balance",
+            timeout=self.timeout,
+        )
         resp.raise_for_status()
         return resp.json()  # returns {account_id, balance, currency, version}
 
@@ -144,8 +198,13 @@ class OrderStoreClient:
             "amount": amount,
             "version": version,
         }
-        resp = requests.patch(f"{self.base_url}/accounts/{account_id}/balance", json=payload)
+        resp = requests.patch(
+            f"{self.base_url}/accounts/{account_id}/balance",
+            json=payload,
+            timeout=self.timeout,
+        )
         resp.raise_for_status()
+        return resp.json()
 
     def post_transaction(self, account_id, type, amount, transaction_id):
         """Record a trade in the ledger after a fill. Calls POST /transactions."""
@@ -155,14 +214,22 @@ class OrderStoreClient:
             "amount": amount,
             "transaction_id": transaction_id,
         }
-        resp = requests.post(f"{self.base_url}/transactions", json=payload)
+        resp = requests.post(
+            f"{self.base_url}/transactions",
+            json=payload,
+            timeout=self.timeout,
+        )
         resp.raise_for_status()
+        return resp.json()
 
 
 class InMemoryOrderStoreClient:
     # Local testing
     def __init__(self):
         self.store = {}
+        self.holdings = {}
+        self.balances = {}
+        self.transactions = []
 
     def key(self, ticker, status, created_us):
         return f"{ticker}#{status}#{created_us}"
@@ -176,10 +243,10 @@ class InMemoryOrderStoreClient:
     def delete_order(self, ticker, status, created_us):
         del self.store[self.key(ticker, status, created_us)]
 
-    def scan_orders(self, ticker, status=None):
+    def scan_orders(self, ticker=None, status=None):
         results = []
-        for key, order in self.store.items():
-            if not key.startswith(ticker + "#"):
+        for order in self.store.values():
+            if ticker is not None and order.ticker != ticker:
                 continue
             if status is not None and order.status != status:
                 continue
@@ -191,3 +258,58 @@ class InMemoryOrderStoreClient:
         order.status = new_status
         self.put_order(order)
         self.delete_order(order.ticker, old_status, order.created_us)
+        return {
+            "ticker": order.ticker,
+            "status": order.status,
+            "timestamp": order.created_us,
+            "filled_qty": order.filled_qty,
+        }
+
+    def get_holding(self, acc_id, ticker):
+        return self.holdings.get((str(acc_id), ticker), {"ticker": ticker, "quantity": 0.0, "cost_basis": 0.0})
+
+    def update_holdings(self, acc_id, ticker, quantity, cost_basis):
+        holding = {
+            "ticker": ticker,
+            "quantity": quantity,
+            "cost_basis": cost_basis,
+        }
+        self.holdings[(str(acc_id), ticker)] = holding
+        return holding
+
+    def seed_balance(self, account_id, balance, currency="USD", version=0):
+        self.balances[str(account_id)] = {
+            "account_id": account_id,
+            "balance": balance,
+            "currency": currency,
+            "version": version,
+        }
+
+    def get_balance(self, account_id):
+        key = str(account_id)
+        if key not in self.balances:
+            raise LookupError(f"Account '{account_id}' not found")
+        return dict(self.balances[key])
+
+    def update_balance(self, account_id, amount, version):
+        current = self.get_balance(account_id)
+        if current["version"] != version:
+            raise RuntimeError("Version conflict")
+        new_balance = current["balance"] + amount
+        if new_balance < 0:
+            raise ValueError("Insufficient funds")
+        updated = dict(current)
+        updated["balance"] = new_balance
+        updated["version"] += 1
+        self.balances[str(account_id)] = updated
+        return dict(updated)
+
+    def post_transaction(self, account_id, type, amount, transaction_id):
+        record = {
+            "account_id": str(account_id),
+            "type": type,
+            "amount": amount,
+            "transaction_id": transaction_id,
+        }
+        self.transactions.append(record)
+        return record

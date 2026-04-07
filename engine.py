@@ -58,6 +58,10 @@ def determine_post_fill_status(order, fill):
         return OrderStatus.FILLED
     return OrderStatus.PARTIALLY_FILLED
 
+
+def build_transaction_id(order, fill):
+    return f"{order.ticker}-{order.created_us}-{fill.timestamp_us}"
+
 class TradingEngine:
     # Assuming market data and order store clients are implemented by other teams
     def __init__(self, market_data_client, order_store_client):
@@ -75,6 +79,17 @@ class TradingEngine:
         order.status = OrderStatus.PENDING
         self.order_store.put_order(order)
         return self._attempt_fill(order)
+
+    def poll_once(self):
+        """Run one matching cycle across all active tickers."""
+        reports = []
+        active_orders = self.order_store.scan_orders()
+        tickers = sorted({order.ticker for order in active_orders})
+
+        for ticker in tickers:
+            reports.extend(self.reconcile_resting(ticker))
+
+        return reports
 
     def reconcile_resting(self, ticker):
         """
@@ -114,6 +129,11 @@ class TradingEngine:
             )
             return make_report(order, [], order.get_remaining_qty(), order.status)
 
+        rejection = self._validate_fill(order, fill)
+        if rejection:
+            logger.warning("Order %s cannot be filled: %s", order.get_row_key(), rejection)
+            return make_report(order, [], order.get_remaining_qty(), order.status, rejection)
+
         new_status = determine_post_fill_status(order, fill)
         self._apply_fill(order, fill, new_status)
 
@@ -140,20 +160,30 @@ class TradingEngine:
 
         if order.acc_id is not None:
             fill_value = fill.fill_price * fill.fill_qty
+            current_holding = self.order_store.get_holding(order.acc_id, order.ticker)
+            current_qty = current_holding.get("quantity", 0.0)
+            current_cost_basis = current_holding.get("cost_basis", 0.0)
+
+            if order.side == OrderSide.BUY:
+                new_quantity = current_qty + fill.fill_qty
+                total_position_cost = (current_qty * current_cost_basis) + fill_value
+                new_cost_basis = total_position_cost / new_quantity if new_quantity else 0.0
+            else:
+                new_quantity = max(0.0, current_qty - fill.fill_qty)
+                new_cost_basis = current_cost_basis if new_quantity > 0 else 0.0
 
             # Update portfolio holdings
             self.order_store.update_holdings(
                 acc_id=order.acc_id,
                 ticker=order.ticker,
-                quantity=order.filled_qty if order.side == OrderSide.BUY else -order.filled_qty,
-                cost_basis=order.avg_fill_price,
+                quantity=new_quantity,
+                cost_basis=new_cost_basis,
             )
 
             # Fetch current balance version then adjust cash (negative for buys, positive for sells)
             balance_delta = -fill_value if order.side == OrderSide.BUY else fill_value
             try:
-                balance_data = self.order_store.get_balance(order.acc_id)
-                self.order_store.update_balance(order.acc_id, balance_delta, balance_data["version"])
+                self._update_balance_with_retry(order.acc_id, balance_delta)
             except Exception as exc:
                 logger.error("Balance update failed for account %s: %s", order.acc_id, exc)
 
@@ -161,8 +191,8 @@ class TradingEngine:
             self.order_store.post_transaction(
                 account_id=order.acc_id,
                 type="TRADE",
-                amount=fill_value,
-                transaction_id=fill.order_row_key,
+                amount=balance_delta,
+                transaction_id=build_transaction_id(order, fill),
             )
         else:
             logger.warning(
@@ -174,9 +204,54 @@ class TradingEngine:
         """Return rejection reason string, or None when valid."""
         if order.qty <= 0:
             return "Quantity must be positive."
+        if order.order_type not in (OrderType.MARKET, OrderType.LIMIT):
+            return f"Unsupported order type: {order.order_type}"
         if order.order_type == OrderType.LIMIT:
             if order.limit_price is None:
                 return "Limit order requires limit price."
             if order.limit_price <= 0:
                 return "Limit price must be positive."
         return None
+
+    def _validate_fill(self, order, fill):
+        if order.acc_id is None:
+            return "Account ID is required."
+
+        if order.side == OrderSide.BUY:
+            try:
+                balance = self.order_store.get_balance(order.acc_id)
+            except LookupError as exc:
+                return str(exc)
+
+            required_cash = fill.fill_price * fill.fill_qty
+            if balance["balance"] + 1e-9 < required_cash:
+                return "Insufficient funds."
+            return None
+
+        holding = self.order_store.get_holding(order.acc_id, order.ticker)
+        if holding.get("quantity", 0.0) + 1e-9 < fill.fill_qty:
+            return "Insufficient shares."
+        return None
+
+    def _update_balance_with_retry(self, account_id, balance_delta, max_attempts=3):
+        last_error = None
+        for _ in range(max_attempts):
+            balance_data = self.order_store.get_balance(account_id)
+            try:
+                return self.order_store.update_balance(
+                    account_id,
+                    balance_delta,
+                    balance_data["version"],
+                )
+            except RuntimeError as exc:
+                last_error = exc
+                if "Version conflict" not in str(exc):
+                    raise
+            except Exception as exc:
+                response = getattr(exc, "response", None)
+                if response is None or response.status_code != 409:
+                    raise
+                last_error = exc
+
+        if last_error is not None:
+            raise last_error
