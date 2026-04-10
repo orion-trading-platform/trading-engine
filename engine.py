@@ -76,9 +76,35 @@ class TradingEngine:
             logger.warning("Order rejected: %s – %s", order.get_row_key(), rejection)
             return make_report(order, [], order.qty, OrderStatus.CANCELLED, rejection)
 
+        precheck_report = self._precheck_rejection(order)
+        if precheck_report is not None:
+            return precheck_report
+
         order.status = OrderStatus.PENDING
         self.order_store.put_order(order)
         return self._attempt_fill(order)
+
+    def _precheck_rejection(self, order):
+        """
+        Reject marketable orders before persistence when account constraints fail.
+        If quote is unavailable or not marketable, order proceeds to normal flow.
+        """
+        try:
+            quote = self.market_data.get_quote(order.ticker)
+        except LookupError:
+            return None
+
+        fill = compute_fill(order, quote)
+        if fill is None:
+            return None
+
+        rejection = self._validate_fill(order, fill)
+        if rejection is None:
+            return None
+
+        logger.warning("Order %s rejected before persistence: %s", order.get_row_key(), rejection)
+        order.status = OrderStatus.CANCELLED
+        return make_report(order, [], order.qty, OrderStatus.CANCELLED, rejection)
 
     def poll_once(self):
         """Run one matching cycle across all active tickers."""
@@ -132,6 +158,7 @@ class TradingEngine:
         rejection = self._validate_fill(order, fill)
         if rejection:
             logger.warning("Order %s cannot be filled: %s", order.get_row_key(), rejection)
+            self._reject_order(order)
             return make_report(order, [], order.get_remaining_qty(), order.status, rejection)
 
         new_status = determine_post_fill_status(order, fill)
@@ -199,6 +226,27 @@ class TradingEngine:
                 "Order %s has no acc_id — skipping holdings, balance, and transaction updates.",
                 order.get_row_key(),
             )
+
+    def _reject_order(self, order):
+        """Mark an order as cancelled so it is no longer treated as active."""
+        old_status = order.status
+
+        if old_status == OrderStatus.CANCELLED:
+            return
+
+        try:
+            self.order_store.update_order_status(order, OrderStatus.CANCELLED)
+            return
+        except Exception:
+            # Some backends may not support CANCELLED transitions yet.
+            pass
+
+        order.status = OrderStatus.CANCELLED
+        try:
+            self.order_store.delete_order(order.ticker, old_status, order.created_us)
+        except Exception:
+            # Best effort: preserve cancelled status locally.
+            pass
 
     def _validate(self, order):
         """Return rejection reason string, or None when valid."""

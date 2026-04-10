@@ -88,7 +88,7 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(len(reports), 1)
         self.assertEqual(resting.status, OrderStatus.FILLED)
 
-    def test_insufficient_funds_leaves_order_resting(self):
+    def test_insufficient_funds_cancels_order(self):
         market = StubMarketDataClient(
             {
                 "AAPL": Quote("AAPL", 100.0, 20, 101.0, 20, 100.5),
@@ -110,7 +110,37 @@ class TradingEngineTests(unittest.TestCase):
         report = engine.process_new_order(order)
 
         self.assertEqual(report["rejection_reason"], "Insufficient funds.")
-        self.assertEqual(order.status, OrderStatus.PENDING)
+        self.assertEqual(report["final_status"], OrderStatus.CANCELLED)
+        self.assertEqual(order.status, OrderStatus.CANCELLED)
+        self.assertEqual(store.scan_orders("AAPL", OrderStatus.PENDING), [])
+        self.assertEqual(store.transactions, [])
+
+    def test_insufficient_shares_cancels_order(self):
+        market = StubMarketDataClient(
+            {
+                "AAPL": Quote("AAPL", 100.0, 20, 101.0, 20, 100.5),
+            }
+        )
+        store = InMemoryOrderStoreClient()
+        store.seed_balance("1", 1000.0)
+        store.update_holdings("1", "AAPL", 1.0, 90.0)
+        engine = TradingEngine(market, store)
+
+        order = Order(
+            ticker="AAPL",
+            u_id="user-1",
+            acc_id="1",
+            side=OrderSide.SELL,
+            order_type=OrderType.MARKET,
+            qty=5,
+        )
+
+        report = engine.process_new_order(order)
+
+        self.assertEqual(report["rejection_reason"], "Insufficient shares.")
+        self.assertEqual(report["final_status"], OrderStatus.CANCELLED)
+        self.assertEqual(order.status, OrderStatus.CANCELLED)
+        self.assertEqual(store.scan_orders("AAPL", OrderStatus.PENDING), [])
         self.assertEqual(store.transactions, [])
 
 
