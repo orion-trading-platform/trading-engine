@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field
 from models import Order, OrderStatus, OrderType
 from worker import build_engine
 
-
 app = FastAPI(title="Trading Engine API")
 
 
@@ -24,6 +23,8 @@ def _status_for_frontend(report):
     final_status = report["final_status"]
     if final_status == OrderStatus.FILLED:
         return "filled"
+    if final_status == OrderStatus.PARTIALLY_FILLED:
+        return "partially_filled"
     if report["rejection_reason"]:
         return "rejected"
     return "pending"
