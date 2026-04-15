@@ -1,7 +1,7 @@
 import unittest
 
 from clients import InMemoryOrderStoreClient, StubMarketDataClient
-from engine import TradingEngine
+from engine import TradingEngine, compute_fill
 from models import Order, OrderSide, OrderStatus, OrderType, Quote
 
 
@@ -142,6 +142,42 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(order.status, OrderStatus.CANCELLED)
         self.assertEqual(store.scan_orders("AAPL", OrderStatus.PENDING), [])
         self.assertEqual(store.transactions, [])
+
+    def test_large_market_buy_gets_impacted_average_price(self):
+        quote = Quote("AAPL", 9.0, 100, 10.0, 100, 9.5)
+        order = Order(
+            ticker="AAPL",
+            u_id="user-1",
+            acc_id="1",
+            side=OrderSide.BUY,
+            order_type=OrderType.MARKET,
+            qty=1000,
+        )
+
+        fill = compute_fill(order, quote)
+
+        self.assertIsNotNone(fill)
+        self.assertEqual(fill.fill_qty, 1000)
+        self.assertAlmostEqual(fill.fill_price, 11.141518440112254)
+
+    def test_aggressive_limit_buy_fills_more_than_top_of_book(self):
+        quote = Quote("AAPL", 9.0, 100, 10.0, 100, 9.5)
+        order = Order(
+            ticker="AAPL",
+            u_id="user-1",
+            acc_id="1",
+            side=OrderSide.BUY,
+            order_type=OrderType.LIMIT,
+            qty=1000,
+            limit_price=11.0,
+        )
+
+        fill = compute_fill(order, quote)
+
+        self.assertIsNotNone(fill)
+        self.assertGreater(fill.fill_qty, 100)
+        self.assertAlmostEqual(fill.fill_qty, 400.0)
+        self.assertAlmostEqual(fill.fill_price, 10.416666666666668)
 
 
 if __name__ == "__main__":

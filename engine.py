@@ -1,4 +1,5 @@
 import logging
+import math
 
 from models import Fill, OrderSide, OrderStatus, OrderType
 
@@ -30,19 +31,84 @@ def is_marketable(order, quote):
     return order.limit_price <= quote.bid_price and quote.bid_size > 0
 
 
+def _price_step(quote):
+    spread = quote.get_spread()
+    if spread > 0:
+        return spread
+    return max(abs(quote.get_mid_price()) * 0.001, 0.01)
+
+
+def _impact_distance_for_qty(base_qty, target_qty):
+    if target_qty <= base_qty:
+        return 0.0
+    return math.sqrt(target_qty / base_qty) - 1.0
+
+
+def _cumulative_volume_at_distance(base_qty, distance):
+    if distance <= 0:
+        return base_qty
+    return base_qty * (1.0 + distance) ** 2
+
+
+def _average_buy_price(best_ask, price_step, base_qty, fill_qty):
+    if fill_qty <= base_qty:
+        return best_ask
+
+    distance = _impact_distance_for_qty(base_qty, fill_qty)
+    impact_cost = base_qty * price_step * (
+        distance ** 2 + (2.0 * distance ** 3) / 3.0
+    )
+    total_cost = (best_ask * fill_qty) + impact_cost
+    return total_cost / fill_qty
+
+
+def _average_sell_price(best_bid, price_step, base_qty, fill_qty):
+    if fill_qty <= base_qty:
+        return best_bid
+
+    distance = _impact_distance_for_qty(base_qty, fill_qty)
+    impact_discount = base_qty * price_step * (
+        distance ** 2 + (2.0 * distance ** 3) / 3.0
+    )
+    total_proceeds = (best_bid * fill_qty) - impact_discount
+    return total_proceeds / fill_qty
+
+
 def compute_fill(order, quote):
-    """Return one top-of-book fill or None."""
+    """Return one impacted fill or None."""
     if not is_marketable(order, quote):
         return None
 
     if order.side == OrderSide.BUY:
-        fill_price = quote.ask_price
-        available_qty = quote.ask_size
+        best_price = quote.ask_price
+        base_qty = quote.ask_size
+        average_price_fn = _average_buy_price
     else:
-        fill_price = quote.bid_price
-        available_qty = quote.bid_size
+        best_price = quote.bid_price
+        base_qty = quote.bid_size
+        average_price_fn = _average_sell_price
 
-    fill_qty = min(order.get_remaining_qty(), available_qty)
+    if base_qty <= 0:
+        return None
+
+    remaining_qty = order.get_remaining_qty()
+    price_step = _price_step(quote)
+
+    if order.order_type == OrderType.MARKET:
+        fill_qty = remaining_qty
+    else:
+        if order.side == OrderSide.BUY:
+            max_distance = max(0.0, (order.limit_price - best_price) / price_step)
+        else:
+            max_distance = max(0.0, (best_price - order.limit_price) / price_step)
+
+        max_fill_qty = _cumulative_volume_at_distance(base_qty, max_distance)
+        fill_qty = min(remaining_qty, max_fill_qty)
+
+    if fill_qty <= 0:
+        return None
+
+    fill_price = average_price_fn(best_price, price_step, base_qty, fill_qty)
 
     return Fill(
         order_row_key=order.get_row_key(),
