@@ -338,7 +338,7 @@ class TradingEngine:
                 return str(exc)
 
             required_cash = fill.fill_price * fill.fill_qty
-            if balance["balance"] + 1e-9 < required_cash:
+            if float(balance["balance"]) + 1e-9 < required_cash:
                 return "Insufficient funds."
             return None
 
