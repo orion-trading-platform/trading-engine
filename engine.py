@@ -1,5 +1,6 @@
 import logging
 import math
+import time
 
 from models import Fill, OrderSide, OrderStatus, OrderType
 
@@ -140,6 +141,7 @@ class TradingEngine:
         rejection = self._validate(order)
         if rejection:
             logger.warning("Order rejected: %s – %s", order.get_row_key(), rejection)
+            self._post_failed_transaction(order, rejection)
             return make_report(order, [], order.qty, OrderStatus.CANCELLED, rejection)
 
         precheck_report = self._precheck_rejection(order)
@@ -170,6 +172,7 @@ class TradingEngine:
 
         logger.warning("Order %s rejected before persistence: %s", order.get_row_key(), rejection)
         order.status = OrderStatus.CANCELLED
+        self._post_failed_transaction(order, rejection)
         return make_report(order, [], order.qty, OrderStatus.CANCELLED, rejection)
 
     def poll_once(self):
@@ -225,6 +228,7 @@ class TradingEngine:
         if rejection:
             logger.warning("Order %s cannot be filled: %s", order.get_row_key(), rejection)
             self._reject_order(order)
+            self._post_failed_transaction(order, rejection)
             return make_report(order, [], order.get_remaining_qty(), order.status, rejection)
 
         new_status = determine_post_fill_status(order, fill)
@@ -292,6 +296,22 @@ class TradingEngine:
                 "Order %s has no acc_id — skipping holdings, balance, and transaction updates.",
                 order.get_row_key(),
             )
+
+    def _post_failed_transaction(self, order, rejection_reason):
+        """Post a rejected order to the ledger. No-op if acc_id is missing or DB rejects."""
+        if order.acc_id is None:
+            return
+        created_us = order.created_us or int(time.time() * 1_000_000)
+        transaction_id = f"{order.ticker}-{created_us}-REJECTED"
+        try:
+            self.order_store.post_failed_transaction(
+                account_id=order.acc_id,
+                transaction_id=transaction_id,
+                failure_reason=rejection_reason,
+                ticker=order.ticker,
+            )
+        except Exception as exc:
+            logger.warning("Could not post failed transaction for %s: %s", order.get_row_key(), exc)
 
     def _reject_order(self, order):
         """Mark an order as cancelled so it is no longer treated as active."""

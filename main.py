@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from models import Order, OrderStatus, OrderType
@@ -55,6 +55,30 @@ def _serialize_report(report):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.delete("/api/orders/{ticker}/{timestamp}")
+def cancel_order(ticker: str, timestamp: int):
+    engine = build_engine()
+    order = engine.order_store.get_order(ticker, None, timestamp)
+
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    if order.status in (OrderStatus.FILLED, OrderStatus.CANCELLED):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Order cannot be cancelled — current status: {order.status}",
+        )
+
+    engine._reject_order(order)
+
+    return {
+        "orderId": order.get_row_key(),
+        "status": "cancelled",
+        "symbol": order.ticker,
+        "timestamp": timestamp,
+    }
 
 
 @app.post("/api/orders")

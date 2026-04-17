@@ -97,12 +97,41 @@ class OrderStoreClient:
         return data
 
     def get_order(self, ticker, status, created_us):
-        # TODO: pending DB team — no single-order fetch endpoint exists yet
-        raise NotImplementedError("Pending DB team: single-order fetch endpoint needed.")
+        """Fetch a single active order by ticker and timestamp. Returns an Order object or None."""
+        resp = requests.get(
+            f"{self.base_url}/orders/{ticker}/{created_us}",
+            timeout=self.timeout,
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        o = resp.json()
+        lp = o.get("limit_price") or None
+        if lp == 0.0:
+            lp = None
+        return Order(
+            ticker=o["ticker"],
+            u_id=o["user_id"],
+            acc_id=o.get("account_id"),
+            side=o["side"],
+            order_type=o["order_type"],
+            qty=o["quantity"],
+            limit_price=lp,
+            filled_qty=o.get("filled_qty", 0.0),
+            status=o["status"],
+            created_us=o["timestamp"],
+        )
 
     def delete_order(self, ticker, status, created_us):
-        # TODO: pending DB team — no order delete endpoint exists yet
-        raise NotImplementedError("Pending DB team: order delete endpoint needed.")
+        """Delete an active order by ticker and timestamp. Returns True if deleted, False if not found."""
+        resp = requests.delete(
+            f"{self.base_url}/orders/{ticker}/{created_us}",
+            timeout=self.timeout,
+        )
+        if resp.status_code == 404:
+            return False
+        resp.raise_for_status()
+        return True
 
     def scan_orders(self, ticker=None, status=None):
         """Return orders for *ticker*, optionally filtered by status.
@@ -192,7 +221,6 @@ class OrderStoreClient:
     def update_balance(self, account_id, amount, version):
         """Adjust a user's cash balance after a fill. Calls PATCH /accounts/{account_id}/balance.
         Pass a negative amount to deduct (buy) or positive to add (sell).
-        version is required for optimistic locking — read the current balance first to get it.
         """
         payload = {
             "amount": amount,
@@ -213,6 +241,23 @@ class OrderStoreClient:
             "type": type,
             "amount": amount,
             "transaction_id": transaction_id,
+        }
+        resp = requests.post(
+            f"{self.base_url}/transactions",
+            json=payload,
+            timeout=self.timeout,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def post_failed_transaction(self, account_id, transaction_id, failure_reason, ticker):
+        payload = {
+            "account_id": account_id,
+            "type": "REJECTED",
+            "amount": 0.0,
+            "transaction_id": transaction_id,
+            "failure_reason": failure_reason,
+            "ticker": ticker,
         }
         resp = requests.post(
             f"{self.base_url}/transactions",
@@ -310,6 +355,18 @@ class InMemoryOrderStoreClient:
             "type": type,
             "amount": amount,
             "transaction_id": transaction_id,
+        }
+        self.transactions.append(record)
+        return record
+
+    def post_failed_transaction(self, account_id, transaction_id, failure_reason, ticker):
+        record = {
+            "account_id": str(account_id),
+            "type": "REJECTED",
+            "amount": 0.0,
+            "transaction_id": transaction_id,
+            "failure_reason": failure_reason,
+            "ticker": ticker,
         }
         self.transactions.append(record)
         return record
