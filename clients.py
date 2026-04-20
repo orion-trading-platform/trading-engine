@@ -174,6 +174,7 @@ class OrderStoreClient:
         payload = {
             "new_status": new_status,
             "filled_qty": order.filled_qty,
+            "avg_fill_price": order.avg_fill_price,
         }
         resp = requests.patch(
             f"{self.base_url}/orders/{order.ticker}/{order.created_us}/status",
