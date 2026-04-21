@@ -113,7 +113,9 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(report["final_status"], OrderStatus.CANCELLED)
         self.assertEqual(order.status, OrderStatus.CANCELLED)
         self.assertEqual(store.scan_orders("AAPL", OrderStatus.PENDING), [])
-        self.assertEqual(store.transactions, [])
+        self.assertEqual(len(store.transactions), 1)
+        self.assertEqual(store.transactions[0]["type"], "REJECTED")
+        self.assertEqual(store.transactions[0]["failure_reason"], "Insufficient funds.")
 
     def test_insufficient_shares_cancels_order(self):
         market = StubMarketDataClient(
@@ -141,7 +143,9 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(report["final_status"], OrderStatus.CANCELLED)
         self.assertEqual(order.status, OrderStatus.CANCELLED)
         self.assertEqual(store.scan_orders("AAPL", OrderStatus.PENDING), [])
-        self.assertEqual(store.transactions, [])
+        self.assertEqual(len(store.transactions), 1)
+        self.assertEqual(store.transactions[0]["type"], "REJECTED")
+        self.assertEqual(store.transactions[0]["failure_reason"], "Insufficient shares.")
 
     def test_large_market_buy_gets_impacted_average_price(self):
         quote = Quote("AAPL", 9.0, 100, 10.0, 100, 9.5)

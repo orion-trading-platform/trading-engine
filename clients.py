@@ -3,12 +3,15 @@ MarketDataClient: live quotes/market data
 OrderStoreClient: order stores in database
 """
 
+import json
+import logging
 import os
 
 import requests
 
 from models import Order, OrderStatus, Quote
 
+logger = logging.getLogger(__name__)
 
 DB_API_URL = os.environ.get("DB_API_URL", "http://127.0.0.1:8000")
 MARKET_DATA_URL = os.environ.get("MARKET_DATA_URL", "http://127.0.0.1:8001")
@@ -52,6 +55,80 @@ class MarketDataClient:
             ask_size=ask_size,
             last_price=(bid_price + ask_price) / 2,
         )
+
+    def stream_snapshots(self, symbols):
+        """Yield parsed SSE events from /api/stream for the provided ticker symbols."""
+        normalized = sorted({s.strip().upper() for s in symbols if s and s.strip()})
+        if not normalized:
+            return
+
+        params = {"symbols": ",".join(normalized)}
+        # Use a larger read timeout for long-lived SSE connections.
+        timeout = (self.timeout, max(self.timeout * 6, 30.0))
+
+        with requests.get(
+            f"{self.base_url}/api/stream",
+            params=params,
+            stream=True,
+            timeout=timeout,
+        ) as resp:
+            resp.raise_for_status()
+            fields = {"data": []}
+
+            for raw_line in resp.iter_lines(decode_unicode=True):
+                if raw_line is None:
+                    continue
+                line = raw_line.strip()
+
+                if line == "":
+                    event = self._parse_sse_event(fields)
+                    if event is not None:
+                        yield event
+                    fields = {"data": []}
+                    continue
+
+                if line.startswith(":"):
+                    continue
+
+                name, sep, value = line.partition(":")
+                if sep == "":
+                    continue
+                value = value.lstrip(" ")
+
+                if name == "data":
+                    fields["data"].append(value)
+                elif name in ("event", "id", "retry"):
+                    fields[name] = value
+
+            # Flush the last event when the stream ends without a trailing newline.
+            event = self._parse_sse_event(fields)
+            if event is not None:
+                yield event
+
+    @staticmethod
+    def _parse_sse_event(fields):
+        if not fields.get("data"):
+            return None
+
+        raw_payload = "\n".join(fields["data"])
+        try:
+            payload = json.loads(raw_payload)
+        except json.JSONDecodeError:
+            logger.warning("Skipping malformed SSE payload: %s", raw_payload)
+            return None
+
+        event = {
+            "event": fields.get("event"),
+            "id": fields.get("id"),
+            "payload": payload,
+        }
+        if "retry" in fields:
+            try:
+                event["retry"] = int(fields["retry"])
+            except ValueError:
+                event["retry"] = fields["retry"]
+
+        return event
 
 
 class StubMarketDataClient:
