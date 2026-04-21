@@ -1,5 +1,9 @@
+import sys
 import unittest
-from unittest.mock import Mock, patch
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from clients import MarketDataClient, OrderStoreClient
 
@@ -29,6 +33,29 @@ class MarketDataClientTests(unittest.TestCase):
         self.assertEqual(quote.bid_size, 10)
         self.assertEqual(quote.ask_size, 12)
 
+    @patch("clients.requests.get")
+    def test_stream_snapshots_yields_parsed_events(self, mock_get):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.iter_lines.return_value = [
+            "id: 1",
+            "retry: 3000",
+            "data: {\"timestamp\": 1.0, \"snapshots\": {\"AAPL\": {}}}",
+            "",
+        ]
+
+        ctx = MagicMock()
+        ctx.__enter__.return_value = response
+        ctx.__exit__.return_value = False
+        mock_get.return_value = ctx
+
+        events = list(MarketDataClient(base_url="http://example.com").stream_snapshots(["AAPL"]))
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["id"], "1")
+        self.assertEqual(events[0]["retry"], 3000)
+        self.assertEqual(events[0]["payload"]["snapshots"], {"AAPL": {}})
+
 
 class OrderStoreClientTests(unittest.TestCase):
     @patch("clients.requests.get")
@@ -57,6 +84,39 @@ class OrderStoreClientTests(unittest.TestCase):
         self.assertEqual(order.status, "PENDING")
         self.assertEqual(order.qty, 3.0)
         self.assertEqual(order.limit_price, 185.25)
+
+    @patch("clients.requests.get")
+    def test_get_order_returns_none_on_404(self, mock_get):
+        response = Mock()
+        response.status_code = 404
+        response.raise_for_status.return_value = None
+        mock_get.return_value = response
+
+        order = OrderStoreClient(base_url="http://example.com").get_order("AAPL", "PENDING", 123)
+
+        self.assertIsNone(order)
+
+    @patch("clients.requests.delete")
+    def test_delete_order_returns_true_on_success(self, mock_delete):
+        response = Mock()
+        response.status_code = 204
+        response.raise_for_status.return_value = None
+        mock_delete.return_value = response
+
+        deleted = OrderStoreClient(base_url="http://example.com").delete_order("AAPL", "PENDING", 123)
+
+        self.assertTrue(deleted)
+
+    @patch("clients.requests.delete")
+    def test_delete_order_returns_false_on_404(self, mock_delete):
+        response = Mock()
+        response.status_code = 404
+        response.raise_for_status.return_value = None
+        mock_delete.return_value = response
+
+        deleted = OrderStoreClient(base_url="http://example.com").delete_order("AAPL", "PENDING", 123)
+
+        self.assertFalse(deleted)
 
 
 if __name__ == "__main__":
