@@ -1,12 +1,19 @@
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from models import Order, OrderStatus, OrderType
 from worker import build_engine
 
 app = FastAPI(title="Trading Engine API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class FrontendOrderRequest(BaseModel):
