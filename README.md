@@ -19,6 +19,7 @@ Edit your .env file:
 ```bash
 DB_API_URL=http://localhost:8000
 MARKET_DATA_URL=http://localhost:8001
+SERVICE_AUTH_KEY=internal-service-auth-key
 HTTP_TIMEOUT=5
 ```
 
