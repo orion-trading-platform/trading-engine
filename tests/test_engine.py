@@ -61,6 +61,40 @@ class TradingEngineTests(unittest.TestCase):
         self.assertAlmostEqual(store.get_balance("1")["balance"], 500.0)
         self.assertEqual(store.transactions[0]["amount"], 400.0)
 
+    def test_settlement_failure_posts_rejected_ledger_entry(self):
+        class FailingBalanceStore(InMemoryOrderStoreClient):
+            def update_balance(self, account_id, amount, version):
+                raise RuntimeError("bank rail down")
+
+        market = StubMarketDataClient(
+            {
+                "AAPL": Quote("AAPL", 100.0, 20, 101.0, 20, 100.5),
+            }
+        )
+        store = FailingBalanceStore()
+        store.seed_balance("1", 1000.0)
+        engine = TradingEngine(market, store)
+
+        order = Order(
+            ticker="AAPL",
+            u_id="user-1",
+            acc_id="1",
+            side=OrderSide.BUY,
+            order_type=OrderType.MARKET,
+            qty=5,
+        )
+
+        report = engine.process_new_order(order)
+
+        self.assertEqual(report["final_status"], OrderStatus.FILLED)
+        self.assertEqual(report["rejection_reason"], "Settlement failed: bank rail down")
+        self.assertEqual(len(store.transactions), 1)
+        self.assertEqual(store.transactions[0]["type"], "REJECTED")
+        self.assertEqual(
+            store.transactions[0]["failure_reason"],
+            "Settlement failed: bank rail down",
+        )
+
     def test_poll_once_reconciles_resting_orders(self):
         market = StubMarketDataClient(
             {
