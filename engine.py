@@ -232,7 +232,7 @@ class TradingEngine:
             return make_report(order, [], order.get_remaining_qty(), order.status, rejection)
 
         new_status = determine_post_fill_status(order, fill)
-        self._apply_fill(order, fill, new_status)
+        settlement_error = self._apply_fill(order, fill, new_status)
 
         residual = order.get_remaining_qty()
         logger.info(
@@ -240,7 +240,7 @@ class TradingEngine:
             fill.fill_qty, fill.fill_price, new_status, residual,
         )
 
-        return make_report(order, [fill], residual, new_status)
+        return make_report(order, [fill], residual, new_status, settlement_error)
 
     def _apply_fill(self, order, fill, new_status):
         """Apply fill, update VWAP, and transition status in store."""
@@ -269,33 +269,40 @@ class TradingEngine:
                 new_quantity = max(0.0, current_qty - fill.fill_qty)
                 new_cost_basis = current_cost_basis if new_quantity > 0 else 0.0
 
-            # Update portfolio holdings
-            self.order_store.update_holdings(
-                acc_id=order.acc_id,
-                ticker=order.ticker,
-                quantity=new_quantity,
-                cost_basis=new_cost_basis,
-            )
-
-            # Fetch current balance version then adjust cash (negative for buys, positive for sells)
-            balance_delta = -fill_value if order.side == OrderSide.BUY else fill_value
             try:
-                self._update_balance_with_retry(order.acc_id, balance_delta)
-            except Exception as exc:
-                logger.error("Balance update failed for account %s: %s", order.acc_id, exc)
+                self.order_store.update_holdings(
+                    acc_id=order.acc_id,
+                    ticker=order.ticker,
+                    quantity=new_quantity,
+                    cost_basis=new_cost_basis,
+                )
 
-            # Record transaction in ledger
-            self.order_store.post_transaction(
-                account_id=order.acc_id,
-                type="TRADE",
-                amount=balance_delta,
-                transaction_id=build_transaction_id(order, fill),
-            )
+                # Fetch current balance version then adjust cash (negative for buys, positive for sells)
+                balance_delta = -fill_value if order.side == OrderSide.BUY else fill_value
+                self._update_balance_with_retry(order.acc_id, balance_delta)
+                self.order_store.post_transaction(
+                    account_id=order.acc_id,
+                    type="TRADE",
+                    amount=balance_delta,
+                    transaction_id=build_transaction_id(order, fill),
+                )
+            except Exception as exc:
+                failure_reason = f"Settlement failed: {exc}"
+                logger.error(
+                    "Settlement failed for account %s on order %s: %s",
+                    order.acc_id,
+                    order.get_row_key(),
+                    exc,
+                )
+                self._post_failed_transaction(order, failure_reason)
+                return failure_reason
         else:
             logger.warning(
                 "Order %s has no acc_id — skipping holdings, balance, and transaction updates.",
                 order.get_row_key(),
             )
+
+        return None
 
     def _post_failed_transaction(self, order, rejection_reason):
         """Post a rejected order to the ledger. No-op if acc_id is missing or DB rejects."""
