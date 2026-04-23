@@ -44,4 +44,5 @@ jobs:
             --allow-unauthenticated \
             --service-account=trading-engine-sa@${{ env.PROJECT_ID }}.iam.gserviceaccount.com \
             --port=8080 \
-            --set-env-vars="DB_API_URL=https://api.oriontrading.pro,MARKET_DATA_URL=https://data.oriontrading.pro"
+            --set-env-vars="DB_API_URL=https://api.oriontrading.pro,MARKET_DATA_URL=https://data.oriontrading.pro" \
+            --set-secrets="SERVICE_AUTH_KEY=trading-engine-service_auth_key:latest"

@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 DB_API_URL = os.environ.get("DB_API_URL", "http://127.0.0.1:8000")
 MARKET_DATA_URL = os.environ.get("MARKET_DATA_URL", "http://127.0.0.1:8001")
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "5"))
+SERVICE_AUTH_KEY = os.environ.get("SERVICE_AUTH_KEY", "")
 
 
 def _first_present(data, *keys, default=None):
@@ -149,6 +150,7 @@ class OrderStoreClient:
     def __init__(self, base_url=DB_API_URL, timeout=HTTP_TIMEOUT):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._svc_headers = {"X-Service-Key": SERVICE_AUTH_KEY} if SERVICE_AUTH_KEY else {}
 
     def put_order(self, order):
         """Write a new order to the DB. Called when the engine receives a fresh order."""
@@ -164,6 +166,7 @@ class OrderStoreClient:
         resp = requests.post(
             f"{self.base_url}/orders",
             json=payload,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -177,6 +180,7 @@ class OrderStoreClient:
         """Fetch a single active order by ticker and timestamp. Returns an Order object or None."""
         resp = requests.get(
             f"{self.base_url}/orders/{ticker}/{created_us}",
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         if resp.status_code == 404:
@@ -203,6 +207,7 @@ class OrderStoreClient:
         """Delete an active order by ticker and timestamp. Returns True if deleted, False if not found."""
         resp = requests.delete(
             f"{self.base_url}/orders/{ticker}/{created_us}",
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         if resp.status_code == 404:
@@ -282,6 +287,7 @@ class OrderStoreClient:
     def get_holding(self, acc_id, ticker):
         resp = requests.get(
             f"{self.base_url}/holdings/{acc_id}/{ticker}",
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -291,6 +297,7 @@ class OrderStoreClient:
         """Fetch current balance and version for an account. Calls GET /accounts/{account_id}/balance."""
         resp = requests.get(
             f"{self.base_url}/accounts/{account_id}/balance",
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
