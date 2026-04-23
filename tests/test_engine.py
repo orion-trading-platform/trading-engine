@@ -32,6 +32,11 @@ class TradingEngineTests(unittest.TestCase):
         self.assertAlmostEqual(store.get_holding("1", "AAPL")["cost_basis"], 101.0)
         self.assertAlmostEqual(store.get_balance("1")["balance"], 495.0)
         self.assertEqual(store.transactions[0]["amount"], -505.0)
+        self.assertEqual(store.transactions[0]["symbol"], "AAPL")
+        self.assertEqual(store.transactions[0]["quantity"], 5)
+        self.assertAlmostEqual(store.transactions[0]["price"], 101.0)
+        self.assertEqual(store.transactions[0]["order_id"], f"AAPL-{order.created_us}")
+        self.assertEqual(store.transactions[0]["order_type"], OrderType.MARKET)
 
     def test_sell_fill_uses_existing_holding_and_credits_cash(self):
         market = StubMarketDataClient(
@@ -150,6 +155,10 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(len(store.transactions), 1)
         self.assertEqual(store.transactions[0]["type"], "REJECTED")
         self.assertEqual(store.transactions[0]["failure_reason"], "Insufficient funds.")
+        self.assertEqual(store.transactions[0]["symbol"], "AAPL")
+        self.assertEqual(store.transactions[0]["quantity"], 5)
+        self.assertEqual(store.transactions[0]["order_id"], f"AAPL-{order.created_us}")
+        self.assertEqual(store.transactions[0]["order_type"], OrderType.MARKET)
 
     def test_insufficient_shares_cancels_order(self):
         market = StubMarketDataClient(

@@ -129,6 +129,10 @@ def determine_post_fill_status(order, fill):
 def build_transaction_id(order, fill):
     return f"{order.ticker}-{order.created_us}-{fill.timestamp_us}"
 
+
+def build_order_id(order):
+    return f"{order.ticker}-{order.created_us}"
+
 class TradingEngine:
     # Assuming market data and order store clients are implemented by other teams
     def __init__(self, market_data_client, order_store_client):
@@ -285,6 +289,11 @@ class TradingEngine:
                     type="TRADE",
                     amount=balance_delta,
                     transaction_id=build_transaction_id(order, fill),
+                    symbol=order.ticker,
+                    quantity=fill.fill_qty,
+                    price=fill.fill_price,
+                    order_id=build_order_id(order),
+                    order_type=order.order_type,
                 )
             except Exception as exc:
                 failure_reason = f"Settlement failed: {exc}"
@@ -316,6 +325,10 @@ class TradingEngine:
                 transaction_id=transaction_id,
                 failure_reason=rejection_reason,
                 ticker=order.ticker,
+                quantity=order.qty,
+                price=order.limit_price,
+                order_id=build_order_id(order),
+                order_type=order.order_type,
             )
         except Exception as exc:
             logger.warning("Could not post failed transaction for %s: %s", order.get_row_key(), exc)

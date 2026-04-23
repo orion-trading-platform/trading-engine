@@ -312,7 +312,18 @@ class OrderStoreClient:
         resp.raise_for_status()
         return resp.json()
 
-    def post_transaction(self, account_id, type, amount, transaction_id):
+    def post_transaction(
+        self,
+        account_id,
+        type,
+        amount,
+        transaction_id,
+        symbol=None,
+        quantity=None,
+        price=None,
+        order_id=None,
+        order_type=None,
+    ):
         """Record a trade in the ledger after a fill. Calls POST /transactions."""
         payload = {
             "account_id": account_id,
@@ -320,6 +331,16 @@ class OrderStoreClient:
             "amount": amount,
             "transaction_id": transaction_id,
         }
+        if symbol is not None:
+            payload["symbol"] = symbol
+        if quantity is not None:
+            payload["quantity"] = quantity
+        if price is not None:
+            payload["price"] = price
+        if order_id is not None:
+            payload["order_id"] = order_id
+        if order_type is not None:
+            payload["order_type"] = order_type
         resp = requests.post(
             f"{self.base_url}/transactions",
             json=payload,
@@ -328,15 +349,33 @@ class OrderStoreClient:
         resp.raise_for_status()
         return resp.json()
 
-    def post_failed_transaction(self, account_id, transaction_id, failure_reason, ticker):
+    def post_failed_transaction(
+        self,
+        account_id,
+        transaction_id,
+        failure_reason,
+        ticker,
+        quantity=None,
+        price=None,
+        order_id=None,
+        order_type=None,
+    ):
         payload = {
             "account_id": account_id,
             "type": "REJECTED",
             "amount": 0.0,
             "transaction_id": transaction_id,
             "failure_reason": failure_reason,
-            "ticker": ticker,
+            "symbol": ticker,
         }
+        if quantity is not None:
+            payload["quantity"] = quantity
+        if price is not None:
+            payload["price"] = price
+        if order_id is not None:
+            payload["order_id"] = order_id
+        if order_type is not None:
+            payload["order_type"] = order_type
         resp = requests.post(
             f"{self.base_url}/transactions",
             json=payload,
@@ -427,24 +466,63 @@ class InMemoryOrderStoreClient:
         self.balances[str(account_id)] = updated
         return dict(updated)
 
-    def post_transaction(self, account_id, type, amount, transaction_id):
+    def post_transaction(
+        self,
+        account_id,
+        type,
+        amount,
+        transaction_id,
+        symbol=None,
+        quantity=None,
+        price=None,
+        order_id=None,
+        order_type=None,
+    ):
         record = {
             "account_id": str(account_id),
             "type": type,
             "amount": amount,
             "transaction_id": transaction_id,
         }
+        if symbol is not None:
+            record["symbol"] = symbol
+        if quantity is not None:
+            record["quantity"] = quantity
+        if price is not None:
+            record["price"] = price
+        if order_id is not None:
+            record["order_id"] = order_id
+        if order_type is not None:
+            record["order_type"] = order_type
         self.transactions.append(record)
         return record
 
-    def post_failed_transaction(self, account_id, transaction_id, failure_reason, ticker):
+    def post_failed_transaction(
+        self,
+        account_id,
+        transaction_id,
+        failure_reason,
+        ticker,
+        quantity=None,
+        price=None,
+        order_id=None,
+        order_type=None,
+    ):
         record = {
             "account_id": str(account_id),
             "type": "REJECTED",
             "amount": 0.0,
             "transaction_id": transaction_id,
             "failure_reason": failure_reason,
-            "ticker": ticker,
+            "symbol": ticker,
         }
+        if quantity is not None:
+            record["quantity"] = quantity
+        if price is not None:
+            record["price"] = price
+        if order_id is not None:
+            record["order_id"] = order_id
+        if order_type is not None:
+            record["order_type"] = order_type
         self.transactions.append(record)
         return record

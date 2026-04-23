@@ -58,6 +58,33 @@ class MarketDataClientTests(unittest.TestCase):
 
 
 class OrderStoreClientTests(unittest.TestCase):
+    @patch("clients.requests.post")
+    def test_post_transaction_sends_rich_ledger_fields(self, mock_post):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"ok": True}
+        mock_post.return_value = response
+
+        client = OrderStoreClient(base_url="http://example.com")
+        client.post_transaction(
+            account_id="acct-1",
+            type="TRADE",
+            amount=-505.0,
+            transaction_id="tx-1",
+            symbol="AAPL",
+            quantity=5.0,
+            price=101.0,
+            order_id="AAPL-123",
+            order_type="MARKET",
+        )
+
+        _, kwargs = mock_post.call_args
+        self.assertEqual(kwargs["json"]["symbol"], "AAPL")
+        self.assertEqual(kwargs["json"]["quantity"], 5.0)
+        self.assertEqual(kwargs["json"]["price"], 101.0)
+        self.assertEqual(kwargs["json"]["order_id"], "AAPL-123")
+        self.assertEqual(kwargs["json"]["order_type"], "MARKET")
+
     @patch("clients.requests.get")
     def test_get_order_returns_order_object(self, mock_get):
         response = Mock()
