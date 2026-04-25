@@ -71,6 +71,7 @@ class OrderStoreClientTests(unittest.TestCase):
             type="TRADE",
             amount=-505.0,
             transaction_id="tx-1",
+            status="PENDING",
             symbol="AAPL",
             quantity=5.0,
             price=101.0,
@@ -79,11 +80,35 @@ class OrderStoreClientTests(unittest.TestCase):
         )
 
         _, kwargs = mock_post.call_args
+        self.assertEqual(kwargs["json"]["status"], "PENDING")
         self.assertEqual(kwargs["json"]["symbol"], "AAPL")
         self.assertEqual(kwargs["json"]["quantity"], 5.0)
         self.assertEqual(kwargs["json"]["price"], 101.0)
         self.assertEqual(kwargs["json"]["order_id"], "AAPL-123")
         self.assertEqual(kwargs["json"]["order_type"], "MARKET")
+
+    @patch("clients.requests.patch")
+    def test_settle_transaction_patches_order_transaction(self, mock_patch):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"total": 1}
+        mock_patch.return_value = response
+
+        client = OrderStoreClient(base_url="http://example.com")
+        client.settle_transaction(
+            account_id="acct-1",
+            order_id="AAPL-123",
+            status="COMPLETED",
+            price=101.0,
+            amount=-505.0,
+        )
+
+        _, kwargs = mock_patch.call_args
+        self.assertEqual(kwargs["json"]["account_id"], "acct-1")
+        self.assertEqual(kwargs["json"]["order_id"], "AAPL-123")
+        self.assertEqual(kwargs["json"]["status"], "COMPLETED")
+        self.assertEqual(kwargs["json"]["price"], 101.0)
+        self.assertEqual(kwargs["json"]["amount"], -505.0)
 
     @patch("clients.requests.get")
     def test_get_order_returns_order_object(self, mock_get):

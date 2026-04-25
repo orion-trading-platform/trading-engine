@@ -325,19 +325,23 @@ class OrderStoreClient:
         type,
         amount,
         transaction_id,
+        status=None,
         symbol=None,
         quantity=None,
         price=None,
         order_id=None,
+        transfer_id=None,
         order_type=None,
     ):
-        """Record a trade in the ledger after a fill. Calls POST /transactions."""
+        """Create a ledger transaction row. Used for pending trades and terminal fallback writes."""
         payload = {
             "account_id": account_id,
             "type": type,
             "amount": amount,
             "transaction_id": transaction_id,
         }
+        if status is not None:
+            payload["status"] = status
         if symbol is not None:
             payload["symbol"] = symbol
         if quantity is not None:
@@ -346,6 +350,8 @@ class OrderStoreClient:
             payload["price"] = price
         if order_id is not None:
             payload["order_id"] = order_id
+        if transfer_id is not None:
+            payload["transfer_id"] = transfer_id
         if order_type is not None:
             payload["order_type"] = order_type
         resp = requests.post(
@@ -372,6 +378,7 @@ class OrderStoreClient:
             "type": "REJECTED",
             "amount": 0.0,
             "transaction_id": transaction_id,
+            "status": "REJECTED",
             "failure_reason": failure_reason,
             "symbol": ticker,
         }
@@ -388,6 +395,28 @@ class OrderStoreClient:
             json=payload,
             timeout=self.timeout,
         )
+        resp.raise_for_status()
+        return resp.json()
+
+    def settle_transaction(self, account_id, order_id, status, price=None, amount=None, failure_reason=None):
+        payload = {
+            "account_id": account_id,
+            "order_id": order_id,
+            "status": status,
+        }
+        if price is not None:
+            payload["price"] = price
+        if amount is not None:
+            payload["amount"] = amount
+        if failure_reason is not None:
+            payload["failure_reason"] = failure_reason
+        resp = requests.patch(
+            f"{self.base_url}/transactions",
+            json=payload,
+            timeout=self.timeout,
+        )
+        if resp.status_code == 404:
+            raise LookupError(f"No pending transaction found for order '{order_id}'")
         resp.raise_for_status()
         return resp.json()
 
@@ -479,10 +508,12 @@ class InMemoryOrderStoreClient:
         type,
         amount,
         transaction_id,
+        status=None,
         symbol=None,
         quantity=None,
         price=None,
         order_id=None,
+        transfer_id=None,
         order_type=None,
     ):
         record = {
@@ -491,6 +522,8 @@ class InMemoryOrderStoreClient:
             "amount": amount,
             "transaction_id": transaction_id,
         }
+        if status is not None:
+            record["status"] = status
         if symbol is not None:
             record["symbol"] = symbol
         if quantity is not None:
@@ -499,6 +532,8 @@ class InMemoryOrderStoreClient:
             record["price"] = price
         if order_id is not None:
             record["order_id"] = order_id
+        if transfer_id is not None:
+            record["transfer_id"] = transfer_id
         if order_type is not None:
             record["order_type"] = order_type
         self.transactions.append(record)
@@ -520,6 +555,7 @@ class InMemoryOrderStoreClient:
             "type": "REJECTED",
             "amount": 0.0,
             "transaction_id": transaction_id,
+            "status": "REJECTED",
             "failure_reason": failure_reason,
             "symbol": ticker,
         }
@@ -533,3 +569,32 @@ class InMemoryOrderStoreClient:
             record["order_type"] = order_type
         self.transactions.append(record)
         return record
+
+    def settle_transaction(self, account_id, order_id, status, price=None, amount=None, failure_reason=None):
+        matches = []
+        for record in self.transactions:
+            if record.get("account_id") != str(account_id):
+                continue
+            if record.get("order_id") != order_id:
+                continue
+            if record.get("type") != "TRADE":
+                continue
+            if record.get("status") != "PENDING":
+                continue
+            record["status"] = status
+            if price is not None:
+                record["price"] = price
+            if amount is not None:
+                record["amount"] = amount
+            if failure_reason is not None:
+                record["failure_reason"] = failure_reason
+            matches.append(dict(record))
+
+        if not matches:
+            raise LookupError(f"No pending transaction found for order '{order_id}'")
+
+        return {
+            "account_id": str(account_id),
+            "transactions": matches,
+            "total": len(matches),
+        }

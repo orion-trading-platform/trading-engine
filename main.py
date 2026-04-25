@@ -83,6 +83,7 @@ def cancel_order(ticker: str, timestamp: int):
         )
 
     engine._reject_order(order)
+    engine._post_failed_transaction(order, "Order cancelled.")
 
     return {
         "orderId": order.get_row_key(),

@@ -133,6 +133,10 @@ def build_transaction_id(order, fill):
 def build_order_id(order):
     return f"{order.ticker}-{order.created_us}"
 
+
+def build_ledger_transaction_id(order):
+    return build_order_id(order)
+
 class TradingEngine:
     # Assuming market data and order store clients are implemented by other teams
     def __init__(self, market_data_client, order_store_client):
@@ -154,6 +158,7 @@ class TradingEngine:
 
         order.status = OrderStatus.PENDING
         self.order_store.put_order(order)
+        self._post_pending_transaction(order)
         return self._attempt_fill(order)
 
     def _precheck_rejection(self, order):
@@ -284,17 +289,30 @@ class TradingEngine:
                 # Fetch current balance version then adjust cash (negative for buys, positive for sells)
                 balance_delta = -fill_value if order.side == OrderSide.BUY else fill_value
                 self._update_balance_with_retry(order.acc_id, balance_delta)
-                self.order_store.post_transaction(
-                    account_id=order.acc_id,
-                    type="TRADE",
-                    amount=balance_delta,
-                    transaction_id=build_transaction_id(order, fill),
-                    symbol=order.ticker,
-                    quantity=fill.fill_qty,
-                    price=fill.fill_price,
-                    order_id=build_order_id(order),
-                    order_type=order.order_type,
-                )
+                if new_status == OrderStatus.FILLED:
+                    total_amount = order.avg_fill_price * order.filled_qty
+                    if order.side == OrderSide.BUY:
+                        total_amount = -total_amount
+                    try:
+                        self._settle_transaction(
+                            order,
+                            status="COMPLETED",
+                            price=order.avg_fill_price,
+                            amount=total_amount,
+                        )
+                    except LookupError:
+                        self.order_store.post_transaction(
+                            account_id=order.acc_id,
+                            type="TRADE",
+                            amount=total_amount,
+                            transaction_id=build_ledger_transaction_id(order),
+                            status="COMPLETED",
+                            symbol=order.ticker,
+                            quantity=order.qty,
+                            price=order.avg_fill_price,
+                            order_id=build_order_id(order),
+                            order_type=order.order_type,
+                        )
             except Exception as exc:
                 failure_reason = f"Settlement failed: {exc}"
                 logger.error(
@@ -314,15 +332,23 @@ class TradingEngine:
         return None
 
     def _post_failed_transaction(self, order, rejection_reason):
-        """Post a rejected order to the ledger. No-op if acc_id is missing or DB rejects."""
+        """Settle a pending ledger row as rejected, or create a rejected row when none exists."""
         if order.acc_id is None:
             return
-        created_us = order.created_us or int(time.time() * 1_000_000)
-        transaction_id = f"{order.ticker}-{created_us}-REJECTED"
+        try:
+            self._settle_transaction(
+                order,
+                status="REJECTED",
+                failure_reason=rejection_reason,
+            )
+            return
+        except Exception:
+            pass
+
         try:
             self.order_store.post_failed_transaction(
                 account_id=order.acc_id,
-                transaction_id=transaction_id,
+                transaction_id=build_ledger_transaction_id(order),
                 failure_reason=rejection_reason,
                 ticker=order.ticker,
                 quantity=order.qty,
@@ -332,6 +358,49 @@ class TradingEngine:
             )
         except Exception as exc:
             logger.warning("Could not post failed transaction for %s: %s", order.get_row_key(), exc)
+
+    def _pending_price(self, order):
+        if order.order_type == OrderType.LIMIT:
+            return order.limit_price
+        return None
+
+    def _pending_amount(self, order):
+        price = self._pending_price(order)
+        if price is None:
+            return 0.0
+        gross = price * order.qty
+        return -gross if order.side == OrderSide.BUY else gross
+
+    def _post_pending_transaction(self, order):
+        if order.acc_id is None:
+            return
+        try:
+            self.order_store.post_transaction(
+                account_id=order.acc_id,
+                type="TRADE",
+                amount=self._pending_amount(order),
+                transaction_id=build_ledger_transaction_id(order),
+                status="PENDING",
+                symbol=order.ticker,
+                quantity=order.qty,
+                price=self._pending_price(order),
+                order_id=build_order_id(order),
+                order_type=order.order_type,
+            )
+        except Exception as exc:
+            logger.warning("Could not post pending transaction for %s: %s", order.get_row_key(), exc)
+
+    def _settle_transaction(self, order, status, price=None, amount=None, failure_reason=None):
+        if order.acc_id is None:
+            return None
+        return self.order_store.settle_transaction(
+            account_id=order.acc_id,
+            order_id=build_order_id(order),
+            status=status,
+            price=price,
+            amount=amount,
+            failure_reason=failure_reason,
+        )
 
     def _reject_order(self, order):
         """Mark an order as cancelled so it is no longer treated as active."""

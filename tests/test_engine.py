@@ -32,6 +32,8 @@ class TradingEngineTests(unittest.TestCase):
         self.assertAlmostEqual(store.get_holding("1", "AAPL")["cost_basis"], 101.0)
         self.assertAlmostEqual(store.get_balance("1")["balance"], 495.0)
         self.assertEqual(store.transactions[0]["amount"], -505.0)
+        self.assertEqual(store.transactions[0]["status"], "COMPLETED")
+        self.assertEqual(store.transactions[0]["transaction_id"], f"AAPL-{order.created_us}")
         self.assertEqual(store.transactions[0]["symbol"], "AAPL")
         self.assertEqual(store.transactions[0]["quantity"], 5)
         self.assertAlmostEqual(store.transactions[0]["price"], 101.0)
@@ -94,11 +96,48 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(report["final_status"], OrderStatus.FILLED)
         self.assertEqual(report["rejection_reason"], "Settlement failed: bank rail down")
         self.assertEqual(len(store.transactions), 1)
-        self.assertEqual(store.transactions[0]["type"], "REJECTED")
+        self.assertEqual(store.transactions[0]["type"], "TRADE")
+        self.assertEqual(store.transactions[0]["status"], "REJECTED")
         self.assertEqual(
             store.transactions[0]["failure_reason"],
             "Settlement failed: bank rail down",
         )
+
+    def test_resting_limit_order_posts_pending_transaction_then_settles_later(self):
+        market = StubMarketDataClient(
+            {
+                "AAPL": Quote("AAPL", 100.0, 20, 105.0, 20, 102.5),
+            }
+        )
+        store = InMemoryOrderStoreClient()
+        store.seed_balance("1", 1000.0)
+        engine = TradingEngine(market, store)
+
+        order = Order(
+            ticker="AAPL",
+            u_id="user-1",
+            acc_id="1",
+            side=OrderSide.BUY,
+            order_type=OrderType.LIMIT,
+            qty=2,
+            limit_price=101.0,
+        )
+
+        report = engine.process_new_order(order)
+
+        self.assertEqual(report["final_status"], OrderStatus.PENDING)
+        self.assertEqual(len(store.transactions), 1)
+        self.assertEqual(store.transactions[0]["status"], "PENDING")
+        self.assertEqual(store.transactions[0]["amount"], -202.0)
+        self.assertEqual(store.transactions[0]["order_id"], f"AAPL-{order.created_us}")
+
+        market.set_quote(Quote("AAPL", 100.0, 20, 101.0, 20, 100.5))
+        reports = engine.poll_once()
+
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(store.transactions[0]["status"], "COMPLETED")
+        self.assertAlmostEqual(store.transactions[0]["amount"], -202.0)
+        self.assertAlmostEqual(store.transactions[0]["price"], 101.0)
 
     def test_poll_once_reconciles_resting_orders(self):
         market = StubMarketDataClient(
@@ -154,6 +193,7 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(store.scan_orders("AAPL", OrderStatus.PENDING), [])
         self.assertEqual(len(store.transactions), 1)
         self.assertEqual(store.transactions[0]["type"], "REJECTED")
+        self.assertEqual(store.transactions[0]["status"], "REJECTED")
         self.assertEqual(store.transactions[0]["failure_reason"], "Insufficient funds.")
         self.assertEqual(store.transactions[0]["symbol"], "AAPL")
         self.assertEqual(store.transactions[0]["quantity"], 5)
@@ -188,6 +228,7 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(store.scan_orders("AAPL", OrderStatus.PENDING), [])
         self.assertEqual(len(store.transactions), 1)
         self.assertEqual(store.transactions[0]["type"], "REJECTED")
+        self.assertEqual(store.transactions[0]["status"], "REJECTED")
         self.assertEqual(store.transactions[0]["failure_reason"], "Insufficient shares.")
 
     def test_large_market_buy_gets_impacted_average_price(self):
