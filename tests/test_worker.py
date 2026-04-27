@@ -5,13 +5,17 @@ from worker import run_stream_loop
 
 
 class _FakeOrderStore:
-    def __init__(self, tickers):
+    def __init__(self, tickers, held=None):
         self._tickers = tickers
+        self._held = list(held or [])
 
     def scan_orders(self, ticker=None, status=None):
         _ = ticker
         _ = status
         return [SimpleNamespace(ticker=t) for t in self._tickers]
+
+    def list_held_tickers(self):
+        return list(self._held)
 
 
 class _FakeMarketDataClient:
@@ -26,8 +30,8 @@ class _FakeMarketDataClient:
 
 
 class _FakeEngine:
-    def __init__(self, tickers, events, reports_by_ticker=None):
-        self.order_store = _FakeOrderStore(tickers)
+    def __init__(self, tickers, events, reports_by_ticker=None, held=None):
+        self.order_store = _FakeOrderStore(tickers, held=held)
         self.market_data = _FakeMarketDataClient(events)
         self.reports_by_ticker = reports_by_ticker or {}
         self.reconciled = []
@@ -65,6 +69,23 @@ class WorkerStreamTests(unittest.TestCase):
 
         self.assertEqual(reports, [])
         self.assertEqual(engine.market_data.subscriptions, [])
+
+    def test_stream_subscribes_held_tickers_with_no_open_orders(self):
+        events = [{"payload": {"snapshots": {"AAPL": {"latest_trade": {"p": 1.0}}}}}]
+        engine = _FakeEngine(tickers=[], events=events, held=["AAPL", "COST", "JPM"])
+
+        run_stream_loop(engine=engine, once=True)
+
+        self.assertEqual(engine.market_data.subscriptions, [("AAPL", "COST", "JPM")])
+
+    def test_stream_unions_open_orders_with_held_tickers(self):
+        events = [{"payload": {"snapshots": {"MSFT": {"latest_trade": {"p": 1.0}}}}}]
+        engine = _FakeEngine(tickers=["MSFT"], events=events, held=["AAPL", "MSFT"])
+
+        run_stream_loop(engine=engine, once=True)
+
+        # Sorted union, no duplicates.
+        self.assertEqual(engine.market_data.subscriptions, [("AAPL", "MSFT")])
 
 
 if __name__ == "__main__":
