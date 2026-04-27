@@ -67,6 +67,7 @@ class OrderStoreClientTests(unittest.TestCase):
 
         with patch.dict("clients.os.environ", {"SERVICE_AUTH_KEY": "svc-key"}):
             from importlib import reload
+
             import clients as clients_module
 
             reload(clients_module)
@@ -138,6 +139,7 @@ class OrderStoreClientTests(unittest.TestCase):
 
         with patch.dict("clients.os.environ", {"SERVICE_AUTH_KEY": "svc-key"}):
             from importlib import reload
+
             import clients as clients_module
 
             reload(clients_module)

@@ -40,7 +40,7 @@ def _tickers_from_stream_event(event):
     return sorted({ticker.upper() for ticker in snapshots.keys()})
 
 
-def run_stream_loop(engine=None, interval_seconds=1.0, once=False, refresh_every_events=5):
+def run_stream_loop(engine=None, interval_seconds=1.0, once=False, refresh_every_events=2):
     engine = engine or build_engine()
     reports = []
 
