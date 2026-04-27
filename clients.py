@@ -296,6 +296,18 @@ class OrderStoreClient:
         resp.raise_for_status()
         return resp.json()
 
+    def list_held_tickers(self):
+        """Distinct tickers currently held (qty != 0) across all accounts.
+        Service-only endpoint; used to keep market snapshots fresh for held positions.
+        """
+        resp = requests.get(
+            f"{self.base_url}/holdings/_active_tickers",
+            headers=self._svc_headers,
+            timeout=self.timeout,
+        )
+        resp.raise_for_status()
+        return [str(t).upper() for t in resp.json().get("tickers", [])]
+
     def get_balance(self, account_id):
         """Fetch current balance and version for an account. Calls GET /accounts/{account_id}/balance."""
         resp = requests.get(
@@ -472,6 +484,13 @@ class InMemoryOrderStoreClient:
 
     def get_holding(self, acc_id, ticker):
         return self.holdings.get((str(acc_id), ticker), {"ticker": ticker, "quantity": 0.0, "cost_basis": 0.0})
+
+    def list_held_tickers(self):
+        return sorted({
+            h["ticker"].upper()
+            for h in self.holdings.values()
+            if h.get("quantity", 0) != 0
+        })
 
     def update_holdings(self, acc_id, ticker, quantity, cost_basis):
         holding = {
