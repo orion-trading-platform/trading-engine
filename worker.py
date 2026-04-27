@@ -2,6 +2,10 @@ import argparse
 import logging
 import time
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 from clients import MarketDataClient, OrderStoreClient
 from engine import TradingEngine
 

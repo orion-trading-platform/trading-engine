@@ -58,6 +58,24 @@ class MarketDataClientTests(unittest.TestCase):
 
 
 class OrderStoreClientTests(unittest.TestCase):
+    @patch("clients.requests.get")
+    def test_scan_orders_sends_service_headers(self, mock_get):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"orders": []}
+        mock_get.return_value = response
+
+        with patch.dict("clients.os.environ", {"SERVICE_AUTH_KEY": "svc-key"}):
+            from importlib import reload
+            import clients as clients_module
+
+            reload(clients_module)
+            client = clients_module.OrderStoreClient(base_url="http://example.com")
+            client.scan_orders()
+
+        _, kwargs = mock_get.call_args
+        self.assertEqual(kwargs["headers"], {"X-Service-Key": "svc-key"})
+
     @patch("clients.requests.post")
     def test_post_transaction_sends_rich_ledger_fields(self, mock_post):
         response = Mock()
@@ -109,6 +127,29 @@ class OrderStoreClientTests(unittest.TestCase):
         self.assertEqual(kwargs["json"]["status"], "COMPLETED")
         self.assertEqual(kwargs["json"]["price"], 101.0)
         self.assertEqual(kwargs["json"]["amount"], -505.0)
+
+    @patch("clients.requests.patch")
+    def test_settle_transaction_sends_service_headers(self, mock_patch):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.status_code = 200
+        response.json.return_value = {"total": 1}
+        mock_patch.return_value = response
+
+        with patch.dict("clients.os.environ", {"SERVICE_AUTH_KEY": "svc-key"}):
+            from importlib import reload
+            import clients as clients_module
+
+            reload(clients_module)
+            client = clients_module.OrderStoreClient(base_url="http://example.com")
+            client.settle_transaction(
+                account_id="acct-1",
+                order_id="AAPL-123",
+                status="COMPLETED",
+            )
+
+        _, kwargs = mock_patch.call_args
+        self.assertEqual(kwargs["headers"], {"X-Service-Key": "svc-key"})
 
     @patch("clients.requests.get")
     def test_get_order_returns_order_object(self, mock_get):

@@ -225,6 +225,7 @@ class OrderStoreClient:
         resp = requests.get(
             f"{self.base_url}/orders/active",
             params=params,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -261,6 +262,7 @@ class OrderStoreClient:
         resp = requests.patch(
             f"{self.base_url}/orders/{order.ticker}/{order.created_us}/status",
             json=payload,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -279,6 +281,7 @@ class OrderStoreClient:
         resp = requests.put(
             f"{self.base_url}/holdings/{acc_id}",
             json=payload,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -314,6 +317,7 @@ class OrderStoreClient:
         resp = requests.patch(
             f"{self.base_url}/accounts/{account_id}/balance",
             json=payload,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -357,6 +361,7 @@ class OrderStoreClient:
         resp = requests.post(
             f"{self.base_url}/transactions",
             json=payload,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -393,6 +398,7 @@ class OrderStoreClient:
         resp = requests.post(
             f"{self.base_url}/transactions",
             json=payload,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         resp.raise_for_status()
@@ -413,6 +419,7 @@ class OrderStoreClient:
         resp = requests.patch(
             f"{self.base_url}/transactions",
             json=payload,
+            headers=self._svc_headers,
             timeout=self.timeout,
         )
         if resp.status_code == 404:
