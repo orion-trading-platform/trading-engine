@@ -221,13 +221,21 @@ docker run --env-file .env -p 8080:8080 trading-engine
 
 ## Test Coverage
 
-The tests cover:
+The current automated suite includes `33` tests across:
 
+- [`tests/test_main.py`](/Users/benjaminmao/Desktop/Rice/Senior_Spring/COMP413/413-trading-engine/tests/test_main.py): API request normalization, frontend response serialization, and cancel-order behavior
+- [`tests/test_clients.py`](/Users/benjaminmao/Desktop/Rice/Senior_Spring/COMP413/413-trading-engine/tests/test_clients.py): quote parsing, SSE parsing, malformed payload handling, and order-store request formatting
+- [`tests/test_engine.py`](/Users/benjaminmao/Desktop/Rice/Senior_Spring/COMP413/413-trading-engine/tests/test_engine.py): fill logic, rejection paths, settlement behavior, holdings updates, and balance updates
+- [`tests/test_worker.py`](/Users/benjaminmao/Desktop/Rice/Senior_Spring/COMP413/413-trading-engine/tests/test_worker.py): stream subscriptions, held-ticker fallback behavior, error-event handling, and resting-order reconciliation
+
+In aggregate, the tests cover:
+
+- API-layer order creation and cancellation behavior
 - quote parsing and SSE stream parsing
+- malformed SSE payload handling
 - order-store client request formatting
 - market and limit order execution behavior
 - insufficient funds and insufficient shares rejection paths
 - pending and completed ledger transaction behavior
 - holdings and balance updates after fills
-- worker stream subscription and reconciliation behavior
-
+- worker stream subscription, fallback, and reconciliation behavior
