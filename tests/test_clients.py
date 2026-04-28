@@ -56,6 +56,37 @@ class MarketDataClientTests(unittest.TestCase):
         self.assertEqual(events[0]["retry"], 3000)
         self.assertEqual(events[0]["payload"]["snapshots"], {"AAPL": {}})
 
+    @patch("clients.requests.get")
+    def test_stream_snapshots_skips_malformed_payloads(self, mock_get):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.iter_lines.return_value = [
+            "data: not-json",
+            "",
+            "data: {\"snapshots\": {\"AAPL\": {}}}",
+            "",
+        ]
+
+        ctx = MagicMock()
+        ctx.__enter__.return_value = response
+        ctx.__exit__.return_value = False
+        mock_get.return_value = ctx
+
+        events = list(MarketDataClient(base_url="http://example.com").stream_snapshots(["AAPL"]))
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"]["snapshots"], {"AAPL": {}})
+
+    @patch("clients.requests.get")
+    def test_get_quote_raises_lookup_error_on_404(self, mock_get):
+        response = Mock()
+        response.status_code = 404
+        response.raise_for_status.return_value = None
+        mock_get.return_value = response
+
+        with self.assertRaises(LookupError):
+            MarketDataClient(base_url="http://example.com").get_quote("AAPL")
+
 
 class OrderStoreClientTests(unittest.TestCase):
     @patch("clients.requests.get")

@@ -5,9 +5,10 @@ from worker import run_stream_loop
 
 
 class _FakeOrderStore:
-    def __init__(self, tickers, held=None):
+    def __init__(self, tickers, held=None, held_error=None):
         self._tickers = tickers
         self._held = list(held or [])
+        self._held_error = held_error
 
     def scan_orders(self, ticker=None, status=None):
         _ = ticker
@@ -15,6 +16,8 @@ class _FakeOrderStore:
         return [SimpleNamespace(ticker=t) for t in self._tickers]
 
     def list_held_tickers(self):
+        if self._held_error is not None:
+            raise self._held_error
         return list(self._held)
 
 
@@ -30,8 +33,8 @@ class _FakeMarketDataClient:
 
 
 class _FakeEngine:
-    def __init__(self, tickers, events, reports_by_ticker=None, held=None):
-        self.order_store = _FakeOrderStore(tickers, held=held)
+    def __init__(self, tickers, events, reports_by_ticker=None, held=None, held_error=None):
+        self.order_store = _FakeOrderStore(tickers, held=held, held_error=held_error)
         self.market_data = _FakeMarketDataClient(events)
         self.reports_by_ticker = reports_by_ticker or {}
         self.reconciled = []
@@ -86,6 +89,27 @@ class WorkerStreamTests(unittest.TestCase):
 
         # Sorted union, no duplicates.
         self.assertEqual(engine.market_data.subscriptions, [("AAPL", "MSFT")])
+
+    def test_stream_falls_back_to_open_orders_when_held_tickers_fail(self):
+        events = [{"payload": {"snapshots": {"MSFT": {"latest_trade": {"p": 1.0}}}}}]
+        engine = _FakeEngine(
+            tickers=["MSFT"],
+            events=events,
+            held_error=RuntimeError("holdings endpoint unavailable"),
+        )
+
+        run_stream_loop(engine=engine, once=True)
+
+        self.assertEqual(engine.market_data.subscriptions, [("MSFT",)])
+
+    def test_stream_error_event_does_not_reconcile_orders(self):
+        events = [{"event": "error", "payload": {"message": "bad subscription"}}]
+        engine = _FakeEngine(tickers=["AAPL"], events=events)
+
+        reports = run_stream_loop(engine=engine, once=True)
+
+        self.assertEqual(reports, [])
+        self.assertEqual(engine.reconciled, [])
 
 
 if __name__ == "__main__":
