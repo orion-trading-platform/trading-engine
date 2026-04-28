@@ -20,16 +20,8 @@ def _active_tickers(engine):
     active_orders = engine.order_store.scan_orders()
     order_tickers = {order.ticker.upper() for order in active_orders}
 
-    held_tickers: set[str] = set()
-    try:
-        held_tickers = set(engine.order_store.list_held_tickers())
-    except Exception as exc:
-        # Degrade to open-orders-only if the held-tickers endpoint is unavailable
-        # so the worker keeps reconciling fills instead of crashing.
-        logger.warning("list_held_tickers failed, falling back to active orders: %s", exc)
-
     # /api/stream caps at 50 symbols per connection; trim deterministically.
-    return sorted(order_tickers | held_tickers)[:50]
+    return sorted(order_tickers)[:50]
 
 
 def _tickers_from_stream_event(event):
