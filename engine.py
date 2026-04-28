@@ -32,6 +32,16 @@ def is_marketable(order, quote):
     return order.limit_price <= quote.bid_price and quote.bid_size > 0
 
 
+def market_order_liquidity_rejection(order, quote):
+    if order.order_type != OrderType.MARKET:
+        return None
+    if order.side == OrderSide.BUY and quote.ask_size <= 0:
+        return "Market buy rejected: ask size is 0."
+    if order.side == OrderSide.SELL and quote.bid_size <= 0:
+        return "Market sell rejected: bid size is 0."
+    return None
+
+
 def _price_step(quote):
     spread = quote.get_spread()
     if spread > 0:
@@ -171,6 +181,13 @@ class TradingEngine:
         except LookupError:
             return None
 
+        liquidity_rejection = market_order_liquidity_rejection(order, quote)
+        if liquidity_rejection is not None:
+            logger.warning("Order %s rejected before persistence: %s", order.get_row_key(), liquidity_rejection)
+            order.status = OrderStatus.CANCELLED
+            self._post_failed_transaction(order, liquidity_rejection)
+            return make_report(order, [], order.qty, OrderStatus.CANCELLED, liquidity_rejection)
+
         fill = compute_fill(order, quote)
         if fill is None:
             return None
@@ -224,6 +241,13 @@ class TradingEngine:
             order.ticker, quote.bid_price, quote.bid_size,
             quote.ask_price, quote.ask_size,
         )
+        liquidity_rejection = market_order_liquidity_rejection(order, quote)
+        if liquidity_rejection is not None:
+            logger.warning("Order %s cannot be filled: %s", order.get_row_key(), liquidity_rejection)
+            self._reject_order(order)
+            self._post_failed_transaction(order, liquidity_rejection)
+            return make_report(order, [], order.get_remaining_qty(), order.status, liquidity_rejection)
+
         fill = compute_fill(order, quote)
 
         if fill is None:

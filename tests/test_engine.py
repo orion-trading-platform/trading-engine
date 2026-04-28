@@ -231,6 +231,71 @@ class TradingEngineTests(unittest.TestCase):
         self.assertEqual(store.transactions[0]["status"], "REJECTED")
         self.assertEqual(store.transactions[0]["failure_reason"], "Insufficient shares.")
 
+    def test_market_buy_rejected_when_ask_size_is_zero(self):
+        market = StubMarketDataClient(
+            {
+                "PEP": Quote("PEP", 100.0, 10, 101.0, 0, 100.5),
+            }
+        )
+        store = InMemoryOrderStoreClient()
+        store.seed_balance("1", 1000.0)
+        engine = TradingEngine(market, store)
+
+        order = Order(
+            ticker="PEP",
+            u_id="user-1",
+            acc_id="1",
+            side=OrderSide.BUY,
+            order_type=OrderType.MARKET,
+            qty=1,
+        )
+
+        report = engine.process_new_order(order)
+
+        self.assertEqual(report["final_status"], OrderStatus.CANCELLED)
+        self.assertEqual(report["rejection_reason"], "Market buy rejected: ask size is 0.")
+        self.assertEqual(len(store.scan_orders("PEP", OrderStatus.PENDING)), 0)
+        self.assertEqual(store.transactions[0]["status"], "REJECTED")
+
+    def test_pending_market_sell_rejected_when_bid_size_is_zero_on_recheck(self):
+        market = StubMarketDataClient(
+            {
+                "PEP": Quote("PEP", 100.0, 0, 101.0, 10, 100.5),
+            }
+        )
+        store = InMemoryOrderStoreClient()
+        store.seed_balance("1", 1000.0)
+        engine = TradingEngine(market, store)
+
+        order = Order(
+            ticker="PEP",
+            u_id="user-1",
+            acc_id="1",
+            side=OrderSide.SELL,
+            order_type=OrderType.MARKET,
+            qty=1,
+            status=OrderStatus.PENDING,
+        )
+        store.put_order(order)
+        store.post_transaction(
+            account_id="1",
+            type="TRADE",
+            amount=0.0,
+            transaction_id=f"PEP-{order.created_us}",
+            status="PENDING",
+            symbol="PEP",
+            quantity=1.0,
+            order_id=f"PEP-{order.created_us}",
+            order_type=OrderType.MARKET,
+        )
+
+        reports = engine.reconcile_resting("PEP")
+
+        self.assertEqual(reports, [])
+        self.assertEqual(order.status, OrderStatus.CANCELLED)
+        self.assertEqual(store.transactions[0]["status"], "REJECTED")
+        self.assertEqual(store.transactions[0]["failure_reason"], "Market sell rejected: bid size is 0.")
+
     def test_large_market_buy_gets_impacted_average_price(self):
         quote = Quote("AAPL", 9.0, 100, 10.0, 100, 9.5)
         order = Order(
